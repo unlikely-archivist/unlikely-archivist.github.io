@@ -3,12 +3,17 @@
 Rerun to refresh:  python3 scripts/capture-project-screenshots.py [name ...]
 Writes assets/screens/<name>.webp. Uses the installed Google Chrome.
 
+Fill-step text may include ${ENV_VAR} placeholders. The Client Tracker
+screenshot needs CLIENT_TRACKER_PASSCODE set in the environment.
+
 Each entry: {"name", "url", optional "mobile": true, "full_page": true, "element": selector to crop to,
              "steps": [["fill", selector, text] | ["click", selector] | ["press", key] | ["wait", ms]
                        | ["upload", file-input selector, path relative to the site root] | ["eval", js]]}
 """
 import io
 import json
+import os
+import re
 import sys
 from pathlib import Path
 
@@ -22,6 +27,17 @@ DESKTOP = {"viewport": {"width": 1280, "height": 800}, "device_scale_factor": 1,
            "user_agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/157.0.0.0 Safari/537.36"}
 MOBILE = {"viewport": {"width": 390, "height": 844}, "device_scale_factor": 2, "is_mobile": True, "has_touch": True,
           "user_agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1"}
+
+ENV_PLACEHOLDER = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}")
+
+
+def resolve_fill_text(text):
+    """Expand ${ENV_VAR} placeholders in fill-step text."""
+    missing = [name for name in ENV_PLACEHOLDER.findall(text) if name not in os.environ]
+    if missing:
+        raise RuntimeError("missing environment variable(s): " + ", ".join(missing))
+    return ENV_PLACEHOLDER.sub(lambda m: os.environ[m.group(1)], text)
+
 
 entries = json.loads((ROOT / "scripts" / "project-screenshots.json").read_text())
 only = set(sys.argv[1:])
@@ -38,7 +54,7 @@ with sync_playwright() as p:
             for step in e.get("steps", []):
                 action, *args = step
                 if action == "fill":
-                    page.fill(args[0], args[1])
+                    page.fill(args[0], resolve_fill_text(args[1]))
                 elif action == "click":
                     page.click(args[0])
                 elif action == "press":
